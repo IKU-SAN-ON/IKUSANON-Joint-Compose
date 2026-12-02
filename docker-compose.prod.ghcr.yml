@@ -184,6 +184,11 @@ services:
       - "8000"
     networks:
       - webbot_network_prod
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: '4G'
     healthcheck:
       test:
         [
