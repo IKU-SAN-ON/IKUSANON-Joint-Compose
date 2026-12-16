@@ -40,7 +40,7 @@
 services:
   nginx:
     container_name: ikusanon-web-nginx-prod
-    image: nginx:latest
+    image: nginx:alpine
     ports:
       - "83:80"
     restart: unless-stopped
