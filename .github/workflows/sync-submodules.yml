@@ -1,0 +1,126 @@
+name: Sync submodules
+
+# Updates a submodule gitlink on the matching monorepo branch when a submodule
+# repository notifies the monorepo.
+#
+# Triggered by repository_dispatch from apps/web and apps/bot.
+
+on:
+  repository_dispatch:
+    types:
+      - submodule-updated
+  workflow_dispatch:
+    inputs:
+      submodule:
+        description: Submodule path to sync
+        required: true
+        type: choice
+        options:
+          - apps/web
+          - apps/bot
+      branch:
+        description: Submodule branch (also updated on the monorepo)
+        required: true
+        type: choice
+        options:
+          - main
+          - dev
+
+permissions:
+  contents: write
+
+# Serialize syncs so two submodule updates cannot race on the same branch.
+concurrency:
+  group: sync-submodules
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve and validate target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_SUBMODULE: ${{ github.event.client_payload.submodule }}
+          PAYLOAD_BRANCH: ${{ github.event.client_payload.branch }}
+          INPUT_SUBMODULE: ${{ inputs.submodule }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            submodule="$PAYLOAD_SUBMODULE"
+            branch="$PAYLOAD_BRANCH"
+          else
+            submodule="$INPUT_SUBMODULE"
+            branch="$INPUT_BRANCH"
+          fi
+
+          case "$submodule" in
+            apps/web|apps/bot) ;;
+            *)
+              echo "Unsupported submodule: ${submodule}" >&2
+              exit 1
+              ;;
+          esac
+
+          case "$branch" in
+            main|dev) ;;
+            *)
+              echo "Unsupported branch: ${branch}" >&2
+              exit 1
+              ;;
+          esac
+
+          echo "submodule=${submodule}" >> "$GITHUB_OUTPUT"
+          echo "name=${submodule#apps/}" >> "$GITHUB_OUTPUT"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out monorepo branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.target.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Update submodule gitlink
+        env:
+          SUBMODULE: ${{ steps.target.outputs.submodule }}
+          SUBMODULE_NAME: ${{ steps.target.outputs.name }}
+          BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          remote_url="$(git config -f .gitmodules --get "submodule.${SUBMODULE}.url")"
+          tip="$(git ls-remote "$remote_url" "refs/heads/${BRANCH}" | awk 'NR==1 {print $1}')"
+          if [ -z "$tip" ]; then
+            echo "Could not resolve ${SUBMODULE} branch ${BRANCH} at ${remote_url}" >&2
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            git fetch origin "$BRANCH"
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+
+            current="$(git ls-tree HEAD "$SUBMODULE" | awk '{print $3}')"
+            if [ "$current" = "$tip" ]; then
+              echo "${SUBMODULE} on ${BRANCH} is already at ${tip}; nothing to do."
+              exit 0
+            fi
+
+            git update-index --cacheinfo "160000,${tip},${SUBMODULE}"
+            git commit -m "chore(submodules): update ${SUBMODULE_NAME} ${BRANCH} submodule"
+
+            if git push origin "HEAD:refs/heads/${BRANCH}"; then
+              echo "Updated ${SUBMODULE} on ${BRANCH} to ${tip}."
+              exit 0
+            fi
+
+            echo "Push rejected (attempt ${attempt}); retrying against latest origin/${BRANCH}."
+            sleep 3
+          done
+
+          echo "Failed to push update to ${BRANCH} after 3 attempts." >&2
+          exit 1
