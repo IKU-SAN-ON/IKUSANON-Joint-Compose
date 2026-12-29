@@ -162,7 +162,7 @@ services:
             --request POST \
             --header "X-Worker-Key: $$TEAM_COURSE_WORKER_KEY" \
             --max-time 180 \
-            http://web:3000/api/internal/team-courses/tick || true
+            http://web:3000/api/v1/internal/team-courses/tick || true
           sleep 30
         done
     environment:
