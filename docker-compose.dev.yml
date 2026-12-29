@@ -7,6 +7,12 @@ services:
     environment:
       - NODE_ENV=${NODE_ENV:-development}
       - DATABASE_URL=${DATABASE_URL}
+      - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:?DISCORD_GUILD_ID must be set}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      - BETTER_AUTH_URL=${BETTER_AUTH_URL:?BETTER_AUTH_URL must be set}
+      - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:?DISCORD_CLIENT_ID must be set}
+      - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:?DISCORD_CLIENT_SECRET must be set}
+      - DISCORD_ADMIN_ROLE_IDS=${DISCORD_ADMIN_ROLE_IDS:?DISCORD_ADMIN_ROLE_IDS must be set}
     ports:
       - "3000:3000"
     restart: unless-stopped
