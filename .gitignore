@@ -2,7 +2,7 @@
 
 .env.dev
 .env.preprod
-.env.prod
+.env.prod*
 
 # Pycache
 __pycache__/
