@@ -13,6 +13,8 @@ services:
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:?DISCORD_CLIENT_ID must be set}
       - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:?DISCORD_CLIENT_SECRET must be set}
       - DISCORD_ADMIN_ROLE_IDS=${DISCORD_ADMIN_ROLE_IDS:?DISCORD_ADMIN_ROLE_IDS must be set}
+      - BOT_API_URL=${BOT_API_URL:-http://bot-api:8001}
+      - BOT_API_KEY=${BOT_API_KEY:?BOT_API_KEY must be set}
     ports:
       - "3000:3000"
     restart: unless-stopped
@@ -118,6 +120,32 @@ services:
       - webbot_network_dev
     depends_on:
       - web
+
+  # Private FastAPI service. No host ports: reachable only on webbot_network_dev.
+  bot-api:
+    container_name: ikusanon-bot-api-dev
+    build:
+      context: ./apps/bot
+      dockerfile: Dockerfile
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    env_file: .env.dev
+    expose:
+      - "8001"
+    restart: unless-stopped
+    init: true
+    networks:
+      - webbot_network_dev
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3).close()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   extractor:
     container_name: ikusanon-extractor-dev

@@ -19,6 +19,7 @@
 #   DISCORD_GUILD_ID / DISCORD_ADMIN_ROLE_IDS
 #   BETTER_AUTH_SECRET / BETTER_AUTH_URL
 #   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
+#   BOT_API_KEY / BOT_API_URL / BOT_API_ALLOWED_CHANNEL_IDS (optional)
 #
 # GHCR still creates a package as private on its very first publish. Make the
 # packages public once, then every later push stays public:
@@ -67,6 +68,8 @@ services:
       - DISCORD_CLIENT_ID=${DISCORD_CLIENT_ID:?DISCORD_CLIENT_ID must be set}
       - DISCORD_CLIENT_SECRET=${DISCORD_CLIENT_SECRET:?DISCORD_CLIENT_SECRET must be set}
       - DISCORD_ADMIN_ROLE_IDS=${DISCORD_ADMIN_ROLE_IDS:?DISCORD_ADMIN_ROLE_IDS must be set}
+      - BOT_API_URL=${BOT_API_URL:-http://bot-api:8001}
+      - BOT_API_KEY=${BOT_API_KEY:?BOT_API_KEY must be set}
     expose:
       - "3000"
     restart: unless-stopped
@@ -183,6 +186,35 @@ services:
       - webbot_network_prod
     depends_on:
       - web
+
+  # Private FastAPI service. No host ports: reachable only on webbot_network_prod.
+  bot-api:
+    container_name: ikusanon-bot-api-prod
+    image: ghcr.io/${GHCR_OWNER:-iku-san-on}/ikusanon-bot:${BOT_IMAGE_TAG:?BOT_IMAGE_TAG must be set}
+    pull_policy: always
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      - DISCORD_TOKEN=${DISCORD_TOKEN:-}
+      - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:-}
+      - BOT_API_KEY=${BOT_API_KEY:?BOT_API_KEY must be set}
+      - BOT_API_ALLOWED_CHANNEL_IDS=${BOT_API_ALLOWED_CHANNEL_IDS:-}
+    expose:
+      - "8001"
+    restart: unless-stopped
+    init: true
+    networks:
+      - webbot_network_prod
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=3).close()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   extractor:
     container_name: ikusanon-extractor-prod
