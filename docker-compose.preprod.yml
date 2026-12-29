@@ -28,6 +28,7 @@ services:
       - DISCORD_ADMIN_ROLE_IDS=${DISCORD_ADMIN_ROLE_IDS:?DISCORD_ADMIN_ROLE_IDS must be set}
       - BOT_API_URL=${BOT_API_URL:-http://bot-api:8001}
       - BOT_API_KEY=${BOT_API_KEY:?BOT_API_KEY must be set}
+      - TEAM_COURSE_WORKER_KEY=${TEAM_COURSE_WORKER_KEY:?TEAM_COURSE_WORKER_KEY must be set}
     expose:
       - "3000"
     restart: unless-stopped
@@ -154,10 +155,14 @@ services:
     environment:
       - DISCORD_TOKEN=${DISCORD_TOKEN:-}
       - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:-}
+      - PARSER_SEGA_ID=${PARSER_SEGA_ID:-}
+      - PARSER_SEGA_PW=${PARSER_SEGA_PW:-}
       - BOT_API_KEY=${BOT_API_KEY:?BOT_API_KEY must be set}
       - BOT_API_ALLOWED_CHANNEL_IDS=${BOT_API_ALLOWED_CHANNEL_IDS:-}
     expose:
       - "8001"
+    volumes:
+      - ./apps/bot/data:/app/data
     restart: unless-stopped
     init: true
     networks:
@@ -173,6 +178,30 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Advances due phases and requests draw-time scores from the private bot API.
+  team-course-worker:
+    container_name: ikusanon-team-course-worker-preprod
+    image: curlimages/curl:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --header "X-Worker-Key: $$TEAM_COURSE_WORKER_KEY" \
+            --max-time 180 \
+            http://web:3000/api/internal/team-courses/tick || true
+          sleep 30
+        done
+    environment:
+      - TEAM_COURSE_WORKER_KEY=${TEAM_COURSE_WORKER_KEY:?TEAM_COURSE_WORKER_KEY must be set}
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - webbot_network_preprod
+    restart: unless-stopped
 
   extractor:
     container_name: ikusanon-extractor-preprod
