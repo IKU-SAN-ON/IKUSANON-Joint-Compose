@@ -12,7 +12,13 @@
 #                         (for example v0.0.1-alpha; MUST also match the migration image)
 #   BOT_IMAGE_TAG         Tag produced by apps/bot's Publish container image workflow
 #   EXTRACTOR_IMAGE_TAG   Tag produced by apps/extractor's Publish container image workflow
-#   DATABASE_URL          PostgreSQL connection string
+#   DATABASE_URL          PostgreSQL connection string for the web runtime
+#                         (backend-user, created by the postgres-users job)
+#   MIGRATE_DATABASE_URL  Owner connection string for the migrate job (DDL)
+#   BACKEND_USER_PASSWORD Password for backend-user (synced on every up)
+#   PGADMIN_USER_PASSWORD Password for pgadmin-user (synced on every up)
+#   PGADMIN_EMAIL / PGADMIN_PASSWORD  pgAdmin web UI login
+#   PGADMIN_HOST_PORT     Optional host port for pgAdmin (default 8080)
 #   POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
 #   DISCORD_TOKEN / PARSER_SEGA_ID / PARSER_SEGA_PW / BOT_OWNER
 #   WEB_URL_BASE / WEB_API_URL_BASE
@@ -62,7 +68,7 @@ services:
     pull_policy: always
     environment:
       - NODE_ENV=${NODE_ENV:-production}
-      - DATABASE_URL=${DATABASE_URL}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must be set}
       - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:?DISCORD_GUILD_ID must be set}
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
       - BETTER_AUTH_URL=${BETTER_AUTH_URL:?BETTER_AUTH_URL must be set}
@@ -79,6 +85,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-users:
+        condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
     networks:
@@ -93,10 +101,13 @@ services:
     image: ghcr.io/${GHCR_OWNER:-iku-san-on}/ikusanon-web-migrate:${WEB_IMAGE_TAG:?WEB_IMAGE_TAG must be set}
     pull_policy: always
     environment:
-      - DATABASE_URL=${DATABASE_URL}
+      # Migrations run as the owner role (DDL); the web runtime uses backend-user.
+      - DATABASE_URL=${MIGRATE_DATABASE_URL:?MIGRATE_DATABASE_URL must be set}
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-users:
+        condition: service_completed_successfully
     networks:
       # webdb_network_prod is internal; keep an egress-capable network as well
       # so a hosted DATABASE_URL (e.g. Prisma Postgres) is reachable.
@@ -159,6 +170,63 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # One-shot job: creates/updates backend-user (web runtime) and pgadmin-user
+  # (pgAdmin data editor) and keeps their table privileges in sync. Runs on
+  # every `up`, so it also upgrades existing volumes that predate these roles.
+  postgres-users:
+    container_name: ikusanon-boostday-form-postgres-users-prod
+    image: postgres:15
+    entrypoint: ["/bin/sh", "/scripts/postgres-init-users.sh"]
+    environment:
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=${POSTGRES_USER:-postgres}
+      - PGPASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - PGDATABASE=${POSTGRES_DB:-ikusanon_boostday_form_prod}
+      - BACKEND_USER_PASSWORD=${BACKEND_USER_PASSWORD:?BACKEND_USER_PASSWORD must be set}
+      - PGADMIN_USER_PASSWORD=${PGADMIN_USER_PASSWORD:?PGADMIN_USER_PASSWORD must be set}
+    volumes:
+      - ./scripts/postgres-init-users.sh:/scripts/postgres-init-users.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - webdb_network_prod
+    restart: "no"
+
+  # Web database admin UI. Exposed only on localhost:${PGADMIN_HOST_PORT:-8080}
+  # for a Cloudflare Tunnel / Zero Trust proxy; if cloudflared runs elsewhere,
+  # bind 0.0.0.0 (or attach cloudflared to a shared network) and firewall it to
+  # Cloudflare IPs. Log in with PGADMIN_EMAIL / PGADMIN_PASSWORD, then connect
+  # to host `postgres`, user `pgadmin-user`, password PGADMIN_USER_PASSWORD.
+  pgadmin:
+    container_name: ikusanon-pgadmin-prod
+    image: dpage/pgadmin4:9.20.0
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=${PGADMIN_EMAIL:?PGADMIN_EMAIL must be set}
+      - PGADMIN_DEFAULT_PASSWORD=${PGADMIN_PASSWORD:?PGADMIN_PASSWORD must be set}
+      - PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED=False
+      - PGADMIN_CONFIG_PROXY_X_FOR_COUNT=1
+      - PGADMIN_CONFIG_PROXY_X_PROTO_COUNT=1
+      - PGADMIN_CONFIG_PROXY_X_HOST_COUNT=1
+      - PGADMIN_CONFIG_PROXY_X_PORT_COUNT=1
+    ports:
+      - "127.0.0.1:${PGADMIN_HOST_PORT:-8080}:80"
+    volumes:
+      - pgadmin_data_prod:/var/lib/pgadmin
+    depends_on:
+      postgres-users:
+        condition: service_completed_successfully
+    networks:
+      - webdb_network_prod
+      - webbot_network_prod
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1G
 
   bot:
     container_name: ikusanon-bot-prod
@@ -281,4 +349,6 @@ networks:
 
 volumes:
   postgres_data_prod:
+    driver: local
+  pgadmin_data_prod:
     driver: local
